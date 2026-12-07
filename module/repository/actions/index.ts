@@ -6,10 +6,7 @@ import { inngest } from "@/inngest/client";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { createWebhook, getRepositories } from "@/module/github/lib/github";
-import {
-  canConnectRepository,
-  incrementRepositoryCount,
-} from "@/module/payment/lib/subscription";
+import { canConnectRepository } from "@/module/payment/lib/subscription";
 import type {
   ConnectRepositoryInput,
   ConnectRepositoryResult,
@@ -31,10 +28,12 @@ export const getUserRepositories = async (
     // fetch repositories from GitHub API using the provided page and perPage
     const repositories = await getRepositories(page, perPage);
 
-    // fetch connected repositories stored in the database
+    // Only active repository connections should appear
+    // as connected on the repository dashboard.
     const dbStoredRepositories = await prisma.repository.findMany({
       where: {
         userId: session.user.id,
+        disconnectedAt: null,
       },
       select: {
         githubId: true,
@@ -121,9 +120,6 @@ export const connectRepository = async ({
         fullName: true,
       },
     });
-
-    // increment the repository count for the user after successfully connecting the repository
-    await incrementRepositoryCount(session.user.id);
 
     // Trigger repository indexing in the background using Inngest
     await inngest.send({

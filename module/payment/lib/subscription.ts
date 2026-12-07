@@ -1,6 +1,10 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import {
+  getRepositoryQuota,
+  TIER_LIMITS,
+} from "@/module/payment/config/limits";
 
 export type subscriptionTier = "FREE" | "PRO";
 export type subscriptionStatus = "ACTIVE" | "CANCELED" | "EXPIRED";
@@ -21,17 +25,6 @@ export interface UserLimits {
     };
   };
 }
-
-const TIER_LIMITS = {
-  FREE: {
-    repositories: 3,
-    reviewPerRepository: 5,
-  },
-  PRO: {
-    repositories: null, // unlimited
-    reviewPerRepository: null, // unlimited
-  },
-} as const;
 
 // get the limits for a user based on their subscription tier
 export const getUserTier = async (
@@ -64,19 +57,24 @@ const getUserUsage = async (userId: string) => {
   return usage;
 };
 
-// check if a user can connect a new repository based on their subscription tier and usage
+/**
+ * Check whether the user has an available repository slot.
+ * Useful for displaying connection availability in the UI.
+ */
 export const canConnectRepository = async (
   userId: string
 ): Promise<boolean> => {
-  const tier = await getUserTier(userId);
+  const [tier, count] = await Promise.all([
+    getUserTier(userId),
+    prisma.repository.count({
+      where: {
+        userId,
+        disconnectedAt: null,
+      },
+    }),
+  ]);
 
-  if (tier === "PRO") return true; // unlimited repositories for PRO users
-
-  //
-  const usage = await getUserUsage(userId);
-  const limit = TIER_LIMITS.FREE.repositories;
-
-  return usage.repositoryCount < limit;
+  return getRepositoryQuota(tier, count).canAdd;
 };
 
 // check if a user
@@ -96,44 +94,16 @@ export const canCreateReview = async (
   return currentCount < limit;
 };
 
-// Increment repository count for user
-export const incrementRepositoryCount = async (
-  userId: string
-): Promise<void> => {
-  await prisma.userUsage.upsert({
-    where: { userId },
-    create: {
-      userId,
-      repositoryCount: 1,
-      reviewCount: {},
-    },
-    update: {
-      repositoryCount: {
-        increment: 1,
-      },
-    },
-  });
-};
-
-// Decrement repository count for user
-export const decrementRepositoryCount = async (
-  userId: string
-): Promise<void> => {
-  const usage = await getUserUsage(userId);
-
-  await prisma.userUsage.update({
-    where: { userId },
-    data: {
-      repositoryCount: Math.max(0, usage.repositoryCount - 1),
-    },
-  });
-};
-
+/**
+ * Increment the number of AI reviews consumed
+ * for a specific repository.
+ */
 export const incrementReviewCount = async (
   userId: string,
   repositoryId: string
 ): Promise<void> => {
   const usage = await getUserUsage(userId);
+
   const reviewCounts = usage.reviewCount as Record<string, number>;
 
   reviewCounts[repositoryId] = (reviewCounts[repositoryId] || 0) + 1;
@@ -146,38 +116,44 @@ export const incrementReviewCount = async (
   });
 };
 
+/**
+ * Retrieve subscription limits and current usage
+ * for the subscription dashboard.
+ */
 export const getRemainingLimits = async (
   userId: string
 ): Promise<UserLimits> => {
-  const tier = await getUserTier(userId);
-  const usage = await getUserUsage(userId);
+  // These queries are independent and can run concurrently.
+  const [tier, usage, repositories] = await Promise.all([
+    getUserTier(userId),
+    getUserUsage(userId),
+    prisma.repository.findMany({
+      where: {
+        userId,
+        disconnectedAt: null,
+      },
+      select: { id: true },
+    }),
+  ]);
+
   const reviewCounts = usage.reviewCount as Record<string, number>;
+  const reviewLimit =
+    tier === "PRO" ? null : TIER_LIMITS.FREE.reviewPerRepository;
 
   const limits: UserLimits = {
     tier,
-    repositories: {
-      current: usage.repositoryCount,
-      limit: tier === "PRO" ? null : TIER_LIMITS.FREE.repositories,
-      canAdd:
-        tier === "PRO" || usage.repositoryCount < TIER_LIMITS.FREE.repositories,
-    },
+    repositories: getRepositoryQuota(tier, repositories.length),
     reviews: {},
   };
 
-  // Get all user's repositories
-  const repositories = await prisma.repository.findMany({
-    where: { userId },
-    select: { id: true },
-  });
-
-  // Calculate limits for each repository
+  // Calculate review usage for each connected repository.
   for (const repo of repositories) {
-    const currentCount = reviewCounts[repo.id] || 0;
+    const current = reviewCounts[repo.id] ?? 0;
+
     limits.reviews[repo.id] = {
-      current: currentCount,
-      limit: tier === "PRO" ? null : TIER_LIMITS.FREE.reviewPerRepository,
-      canAdd:
-        tier === "PRO" || currentCount < TIER_LIMITS.FREE.reviewPerRepository,
+      current,
+      limit: reviewLimit,
+      canAdd: reviewLimit === null || current < reviewLimit,
     };
   }
 
