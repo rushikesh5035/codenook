@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client"
   output   = "../lib/generated/prisma"
@@ -6,6 +5,14 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum RepositoryIndexStatus {
+  CONNECTING
+  INDEXING
+  READY
+  FAILED
+  UPDATING
 }
 
 model User {
@@ -19,8 +26,9 @@ model User {
   sessions      Session[]
   accounts      Account[]
 
-  repositories   Repository[]
-  userUsage      UserUsage?
+  repositories        Repository[]
+  githubInstallations GitHubInstallationUser[]
+  userUsage           UserUsage?
 
   subscriptionTier   String  @default("FREE") // FREE, PRO, ENTERPRISE
   subscriptionStatus String? // ACTIVE, CANCELED, EXPIRED
@@ -33,52 +41,83 @@ model User {
 }
 
 model Repository {
-  id            String    @id @default(cuid())
-  githubId      BigInt
-  name          String 
-  owner         String
-  fullName      String
-  url           String
-  userId        String
-  
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  
-  reviews       Review[]
-  
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id                   String                 @id @default(cuid())
+  githubId             BigInt
+  name                 String
+  owner                String
+  fullName             String
+  url                  String
+  userId               String
+  githubInstallationId BigInt?
+  indexingStatus       RepositoryIndexStatus?
+  indexingError        String?
+  indexedAt            DateTime?
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  githubInstallation GitHubInstallation? @relation(fields: [githubInstallationId], references: [id], onDelete: SetNull)
+
+  reviews Review[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([userId, githubId])
   @@index([userId]) // create index on userId for faster queries
+  @@index([githubInstallationId])
   @@map("repository")
 }
 
+model GitHubInstallation {
+  id           BigInt                   @id
+  accountId    BigInt
+  accountLogin String
+  accountType  String
+  repositories Repository[]
+  users        GitHubInstallationUser[]
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  @@unique([accountId])
+  @@map("github_installation")
+}
+
+model GitHubInstallationUser {
+  installationId BigInt
+  userId         String
+  installation   GitHubInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime           @default(now())
+
+  @@id([installationId, userId])
+  @@index([userId])
+  @@map("github_installation_user")
+}
+
 model Review {
-  id           String    @id @default(cuid())
-  repositoryId  String
-  repository    Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  id           String     @id @default(cuid())
+  repositoryId String
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
 
   pullRequestNumber Int
-  pullRequestTitle String
-  pullRequestUrl String
-  review String
-  reviewStatus String @default("completed") // pending, completed, failed
+  pullRequestTitle  String
+  pullRequestUrl    String
+  review            String
+  reviewStatus      String @default("completed") // pending, completed, failed
 
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  @@index([repositoryId]) 
+  @@index([repositoryId])
   @@map("review")
 }
 
-
 model UserUsage {
-  id      String  @id @default(cuid())
-  userId  String  @unique
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  repositoryCount Int @default(0)
-  reviewCount     Json @default("{}") // store review counts per repository as JSON -> {repoId: count}
+  repositoryCount Int      @default(0)
+  reviewCount     Json     @default("{}") // store review counts per repository as JSON -> {repoId: count}
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
