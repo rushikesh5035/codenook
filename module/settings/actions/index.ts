@@ -100,9 +100,12 @@ export const getConnectedRepositories = async (): Promise<
 
     if (!session?.user) throw new Error("Unauthorized");
 
+    // Only display actively connected repositories.
+    // Disconnected repositories remain stored for review history.
     const connectedRepositories = await prisma.repository.findMany({
       where: {
         userId: session.user.id,
+        disconnectedAt: null,
       },
       select: {
         id: true,
