@@ -1,6 +1,11 @@
 import { createSign } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
+type GitHubInstallationTokenResponse = {
+  token: string;
+  expires_at: string;
+};
+
 function toBase64Url(value: string | Buffer) {
   return Buffer.from(value)
     .toString("base64")
@@ -64,4 +69,89 @@ export async function getGitHubAppDetails() {
   };
 
   return { id: app.id, slug: app.slug, name: app.name };
+}
+
+/**
+ * Generates a short-lived installation access token.
+ *
+ * This allows CodeNook to access repositories authorized
+ * through a specific GitHub App installation without
+ * requiring an active user session.
+ *
+ * GitHub installation access tokens expire after one hour.
+ */
+export async function getGitHubInstallationToken(
+  installationId: number | bigint
+) {
+  // Authenticate CodeNook as a GitHub App using its private key.
+  const jwt = await createGithubAppJwt();
+
+  // Exchange the App JWT for an access token belonging to the specified GitHub App installation.
+  const response = await fetch(
+    `https://api.github.com/app/installations/${installationId}/access_tokens`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${jwt}`,
+        "X-GitHub-Api-Version": "2026-03-10",
+      },
+      cache: "no-store",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `Failed to generate installation access token. HTTP ${response.status}`
+    );
+  }
+
+  const data = (await response.json()) as GitHubInstallationTokenResponse;
+
+  // Return the token and its expiration time for server-side use.
+  return {
+    token: data.token,
+    expiresAt: data.expires_at,
+  };
+}
+
+/**
+ * Exchange GitHub's temporary authorization code for a
+ * GitHub App user access token.
+ *
+ * This token is used during installation to verify the
+ * GitHub user's identity and accessible repositories.
+ */
+export async function exchangeGitHubAppCode(code: string) {
+  const clientId = process.env.GITHUB_APP_CLIENT_ID;
+  const clientSecret = process.env.GITHUB_APP_CLIENT_SECRET;
+
+  if (!clientId || !clientSecret) {
+    throw new Error("GitHub App credentials are missing.");
+  }
+
+  const response = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      client_id: clientId,
+      client_secret: clientSecret,
+      code,
+    }),
+    cache: "no-store",
+  });
+
+  const data = (await response.json()) as {
+    access_token?: string;
+    error?: string;
+  };
+
+  if (!response.ok || !data.access_token) {
+    throw new Error("GitHub App authorization failed.");
+  }
+
+  return data.access_token;
 }
