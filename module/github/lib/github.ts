@@ -125,6 +125,60 @@ export const getRepositories = async (
   }
 };
 
+export const getInstallationRepositories = async (
+  token: string,
+  installationId: number
+) => {
+  const octokit = new Octokit({ auth: token });
+
+  const repositories = await octokit.paginate(
+    octokit.rest.apps.listInstallationReposForAuthenticatedUser,
+    {
+      installation_id: installationId,
+      per_page: 100,
+    }
+  );
+
+  // Return only the repository information CodeNook needs.
+  return repositories.map((repo) => ({
+    id: repo.id,
+    fullName: repo.full_name,
+    isPrivate: repo.private,
+    defaultBranch: repo.default_branch,
+  }));
+};
+
+/**
+ * Fetch the GitHub user who authorized the App and find
+ * their active personal GitHub App installation.
+ */
+export const getGitHubUserInstallation = async (token: string) => {
+  const octokit = new Octokit({ auth: token });
+
+  // Fetch the authenticated user and their installations independently to reduce waiting time.
+  const [{ data: user }, installations] = await Promise.all([
+    octokit.rest.users.getAuthenticated(),
+
+    octokit.paginate(octokit.rest.apps.listInstallationsForAuthenticatedUser, {
+      per_page: 100,
+    }),
+  ]);
+
+  // currently supports personal GitHub installations.
+  // Ignore organization and suspended installations.
+  const installation = installations.find(
+    (item) =>
+      item.target_type === "User" &&
+      item.target_id === user.id &&
+      !item.suspended_at
+  );
+
+  return {
+    user,
+    installation,
+  };
+};
+
 export const createWebhook = async (owner: string, repo: string) => {
   try {
     const appBaseUrl = getAppBaseUrl();
