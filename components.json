@@ -23,6 +23,7 @@
   "menuAccent": "subtle",
   "registries": {
     "@efferd": "https://efferd.com/r/{style}/{name}.json",
-    "@componentry": "https://componentry.fun/r/{name}.json"
+    "@componentry": "https://componentry.fun/r/{name}.json",
+    "@tailark-oss": "https://oss.tailark.com/r/{name}.json"
   }
 }

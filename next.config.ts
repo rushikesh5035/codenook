@@ -23,6 +23,16 @@ const nextConfig: NextConfig = {
 
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+  images: {
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "images.unsplash.com",
+        port: "",
+        pathname: "/**",
+      },
+    ],
+  },
 };
 
 export default nextConfig;
