@@ -53,7 +53,10 @@ model Repository {
   indexingError        String?
   indexedAt            DateTime?
 
-  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  disconnectedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   githubInstallation GitHubInstallation? @relation(fields: [githubInstallationId], references: [id], onDelete: SetNull)
 
   reviews Review[]
@@ -84,9 +87,12 @@ model GitHubInstallation {
 model GitHubInstallationUser {
   installationId BigInt
   userId         String
-  installation   GitHubInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
-  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt      DateTime           @default(now())
+
+  installation GitHubInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
 
   @@id([installationId, userId])
   @@index([userId])
